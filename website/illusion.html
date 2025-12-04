@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Belief Lens - Illusion Experience</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      overflow: hidden;
+      background: #f5f3e8;
+    }
+
+    /* Return Button - Top Left, Always Visible */
+    #return-button {
+      position: fixed;
+      top: 20px;
+      left: 20px;
+      padding: 12px 24px;
+      background: rgba(78, 128, 59, 0.9);
+      color: white;
+      border: none;
+      border-radius: 8px;
+      font-size: 16px;
+      cursor: pointer;
+      z-index: 1000;
+      transition: background 0.3s;
+    }
+
+    #return-button:hover {
+      background: rgba(78, 128, 59, 1);
+    }
+
+    /* Question - Top Center */
+    #question-text {
+      position: fixed;
+      top: 80px;
+      left: 50%;
+      transform: translateX(-50%);
+      font-size: 32px;
+      font-weight: 300;
+      color: #333;
+      z-index: 2;
+      opacity: 0;
+      transition: opacity 0.5s;
+      text-align: center;
+    }
+
+    #question-text.visible {
+      opacity: 1;
+    }
+
+    /* Main Container - Side by Side Images */
+    #experience-container {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 100px;
+      padding: 60px;
+    }
+
+    /* Images - Side by Side */
+    .choice-image {
+      max-width: 35%;
+      max-height: 70vh;
+      object-fit: contain;
+      cursor: pointer;
+      transition: all 1s ease-in-out;
+      opacity: 0;
+    }
+
+    .choice-image.visible {
+      opacity: 1;
+    }
+
+    .choice-image:hover {
+      transform: scale(1.05);
+    }
+
+    .choice-image.centered {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      max-width: 60%;
+      max-height: 70vh;
+      cursor: default;
+    }
+
+    .choice-image.hidden {
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    /* Zoom Circle/Lens - Stays in Center */
+    #zoom-circle {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      width: 300px;
+      height: 300px;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(255, 255, 255, 0.8) 0%, rgba(108, 106, 176, 0.8) 100%);
+      transform: translate(-50%, -50%) scale(0);
+      z-index: 3;
+      opacity: 0;
+      pointer-events: none;
+      transition: transform 2s ease-in-out, opacity 1s ease-in-out;
+    }
+
+    #zoom-circle.active {
+      transform: translate(-50%, -50%) scale(3);
+      opacity: 1;
+    }
+
+    #zoom-circle.low-opacity {
+      background: radial-gradient(circle, rgba(255, 255, 255, 0.1) 0%, rgba(108, 106, 176, 0.1) 100%);
+      opacity: 1;
+    }
+
+    /* Lens Text Overlay */
+    #lens-text {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      transform: translateX(-50%);
+      font-size: 32px;
+      font-weight: 300;
+      color: #4e803b;
+      z-index: 4;
+      opacity: 0;
+      transition: opacity 1s;
+      text-align: center;
+    }
+
+    #lens-text.visible {
+      opacity: 1;
+    }
+
+    /* Hidden class */
+    .hidden {
+      display: none !important;
+    }
+  </style>
+</head>
+<body>
+  <!-- Return Button -->
+  <button id="return-button">Return to World</button>
+
+  <!-- Question Text -->
+  <p id="question-text">Which one do you think is more valuable?</p>
+
+  <!-- Main Experience Container -->
+  <div id="experience-container">
+    <!-- Left Image -->
+    <img id="image-left" class="choice-image" src="" alt="Option 1">
+
+    <!-- Right Image -->
+    <img id="image-right" class="choice-image" src="" alt="Option 2">
+
+    <!-- Lens Text -->
+    <div id="lens-text">This is what you value more</div>
+
+    <!-- Zoom Circle -->
+    <div id="zoom-circle"></div>
+  </div>
+
+  <script>
+    // ===== CONFIGURATION =====
+    const assetSets = {
+      1: {
+        image1: 'illusionassets/banknotestack1.jpg',
+        image2: 'illusionassets/banknotestack2.jpg'
+      },
+      2: {
+        image1: 'illusionassets/brandvalue1.jpg',
+        image2: 'illusionassets/brandvalue2.jpg'
+      },
+      3: {
+        image1: 'illusionassets/materialvalue1.jpg',
+        image2: 'illusionassets/materialvalue2.jpg'
+      },
+      4: {
+        image1: 'illusionassets/value1.jpg',
+        image2: 'illusionassets/value2.jpg'
+      }
+    };
+
+    // ===== GET URL PARAMETER =====
+    const urlParams = new URLSearchParams(window.location.search);
+    const setNumber = parseInt(urlParams.get('set')) || 1;
+    const currentSet = assetSets[setNumber] || assetSets[1];
+
+    // ===== DOM ELEMENTS =====
+    const returnButton = document.getElementById('return-button');
+    const questionText = document.getElementById('question-text');
+    const imageLeft = document.getElementById('image-left');
+    const imageRight = document.getElementById('image-right');
+    const lensText = document.getElementById('lens-text');
+    const zoomCircle = document.getElementById('zoom-circle');
+
+    let selectedImage = null;
+
+    // ===== INITIALIZE =====
+    imageLeft.src = currentSet.image1;
+    imageRight.src = currentSet.image2;
+
+    // Show images and question after they load
+    Promise.all([
+      new Promise(resolve => imageLeft.addEventListener('load', resolve)),
+      new Promise(resolve => imageRight.addEventListener('load', resolve))
+    ]).then(() => {
+      setTimeout(() => {
+        questionText.classList.add('visible');
+        imageLeft.classList.add('visible');
+        imageRight.classList.add('visible');
+      }, 500);
+    });
+
+    // ===== RETURN BUTTON =====
+    returnButton.addEventListener('click', () => {
+      window.location.href = 'index.html?skip=true';
+    });
+
+    // ===== IMAGE CLICK HANDLERS =====
+    imageLeft.addEventListener('click', () => {
+      if (!selectedImage) {
+        selectImage(imageLeft, imageRight, 'left');
+      }
+    });
+
+    imageRight.addEventListener('click', () => {
+      if (!selectedImage) {
+        selectImage(imageRight, imageLeft, 'right');
+      }
+    });
+
+    // ===== SELECT IMAGE AND START SEQUENCE =====
+    function selectImage(clickedImage, otherImage, choice) {
+      selectedImage = choice;
+
+      // Hide question
+      questionText.classList.remove('visible');
+
+      // Hide the other image
+      setTimeout(() => {
+        otherImage.classList.add('hidden');
+
+        // Center the clicked image
+        clickedImage.classList.add('centered');
+
+        // Start lens sequence after centering
+        setTimeout(() => {
+          zoomCircle.classList.add('active');
+          lensText.classList.add('visible');
+
+          // Keep lens visible
+          setTimeout(() => {
+            // Fade out lens text but keep circle
+            lensText.classList.remove('visible');
+
+            // Change lens to low opacity
+            setTimeout(() => {
+              zoomCircle.classList.remove('active');
+              zoomCircle.classList.add('low-opacity');
+            }, 1000);
+
+          }, 5000); // 5 seconds with lens text
+        }, 1000); // Wait for center transition
+      }, 500);
+    }
+  </script>
+</body>
+</html>

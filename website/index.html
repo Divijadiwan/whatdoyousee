@@ -1,0 +1,561 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Belief Lens World</title>
+    <script src="https://aframe.io/releases/1.5.0/aframe.min.js"></script>
+    <script src="https://cdn.rawgit.com/zcanter/aframe-gradient-sky/master/dist/gradientsky.min.js"></script>
+    <script>
+AFRAME.registerShader('radialGradient', {
+  schema: {
+    centerColor: {type: 'color', default: '#f5f3e8', is: 'uniform'},
+    edgeColor: {type: 'color', default: '#4e803b', is: 'uniform'}
+  },
+  vertexShader: `
+    varying vec3 vWorldPosition;
+    void main() {
+      vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+      vWorldPosition = worldPosition.xyz;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: `
+    uniform vec3 centerColor;
+    uniform vec3 edgeColor;
+    varying vec3 vWorldPosition;
+    void main() {
+      float h = normalize(vWorldPosition).y;
+      float intensity = abs(h);
+      gl_FragColor = vec4(mix(centerColor, edgeColor, intensity), 1.0);
+    }
+  `
+});
+
+// Custom keyboard controls for orbiting around center
+AFRAME.registerComponent('keyboard-controls', {
+  schema: {
+    orbitSpeed: {type: 'number', default: 2},
+    moveSpeed: {type: 'number', default: 0.1}
+  },
+  
+  init: function() {
+    this.keys = {};
+    this.orbitAngle = 0;
+    this.orbitRadius = 0;
+    this.orbitHeight = 1.6;
+    this.isAnimating = false;
+    
+    this.onKeyDown = this.onKeyDown.bind(this);
+    this.onKeyUp = this.onKeyUp.bind(this);
+    
+    window.addEventListener('keydown', this.onKeyDown);
+    window.addEventListener('keyup', this.onKeyUp);
+    
+    const pos = this.el.getAttribute('position');
+    this.orbitRadius = Math.sqrt(pos.x * pos.x + pos.z * pos.z);
+    this.orbitAngle = Math.atan2(pos.x, -pos.z) * (180 / Math.PI);
+    this.orbitHeight = pos.y;
+  },
+  
+  onKeyDown: function(event) {
+    this.keys[event.code] = true;
+    
+    if (event.code === 'Enter' && !this.isAnimating) {
+      this.triggerDropAnimation();
+    }
+  },
+  
+  onKeyUp: function(event) {
+    this.keys[event.code] = false;
+  },
+  
+  triggerDropAnimation: function() {
+    this.isAnimating = true;
+    const rig = this.el;
+    const camera = rig.querySelector('[camera]') || rig;
+    
+    const startY = 100;
+    const endY = 2.0;
+    const duration = 3500;
+    
+    // Start from above, looking straight down
+    rig.setAttribute('position', `0 ${startY} 0`);
+    rig.setAttribute('rotation', '90 0 0'); // Look straight down
+    
+    // DISABLE look-controls during animation
+    rig.setAttribute('look-controls', 'enabled', false);
+    
+    const easeInOutCubic = (t) => {
+      return t < 0.5 
+        ? 4 * t * t * t 
+        : 1 - Math.pow(-2 * t + 2, 3) / 2;
+    };
+    
+    const startTime = Date.now();
+    const startFOV = 80;
+    const maxFOV = 95;
+    
+    const animate = () => {
+      const elapsed = Date.now() - startTime;
+      const progress = Math.min(elapsed / duration, 1);
+      const easedProgress = easeInOutCubic(progress);
+      
+      // VERTICAL DROP - always at center
+      const currentY = startY + (endY - startY) * easedProgress;
+      rig.setAttribute('position', `0 ${currentY} 0`);
+      
+      this.orbitHeight = currentY;
+      
+      const fovProgress = Math.sin(progress * Math.PI);
+      const currentFOV = startFOV + (maxFOV - startFOV) * fovProgress * 0.8;
+      camera.setAttribute('camera', 'fov', currentFOV);
+      
+      // SLOWER CAMERA ROTATION - takes 1.5x longer than the drop
+      const rotationDuration = duration * 1.5;
+      const rotationProgress = Math.min(elapsed / rotationDuration, 1);
+      const easedRotationProgress = easeInOutCubic(rotationProgress);
+      const currentRotationX = 90 - (90 * easedRotationProgress);
+      rig.setAttribute('rotation', `${currentRotationX} 0 0`);
+      
+      if (progress < 1 || rotationProgress < 1) {
+        requestAnimationFrame(animate);
+      } else {
+        camera.setAttribute('camera', 'fov', startFOV);
+        rig.setAttribute('rotation', '0 0 0');
+        
+        // RE-ENABLE look-controls
+        rig.setAttribute('look-controls', 'enabled', true);
+        
+        this.isAnimating = false;
+        
+        // Reset orbit to center position
+        this.orbitRadius = 0;
+        this.orbitAngle = 0;
+      }
+    };
+    
+    animate();
+  },
+  
+  tick: function(time, delta) {
+    // Don't interfere if initial drop animation is running
+    if (this.isAnimating || this.el.hasAttribute('data-animating')) return;
+    
+    const position = this.el.getAttribute('position');
+    const rotation = this.el.getAttribute('rotation');
+    const orbitSpeed = this.data.orbitSpeed;
+    const moveSpeed = this.data.moveSpeed;
+    
+    if (this.keys['ArrowLeft']) {
+      this.orbitAngle += orbitSpeed;
+    }
+    if (this.keys['ArrowRight']) {
+      this.orbitAngle -= orbitSpeed;
+    }
+    
+    const radAngle = this.orbitAngle * (Math.PI / 180);
+    position.x = Math.sin(radAngle) * this.orbitRadius;
+    position.z = -Math.cos(radAngle) * this.orbitRadius;
+    position.y = this.orbitHeight;
+    
+    rotation.y = -this.orbitAngle;
+    
+    if (this.keys['KeyW']) {
+      this.orbitRadius -= moveSpeed;
+      if (this.orbitRadius < 0.5) this.orbitRadius = 0.5;
+    }
+    if (this.keys['KeyS']) {
+      this.orbitRadius += moveSpeed;
+      if (this.orbitRadius > 15) this.orbitRadius = 15;
+    }
+    if (this.keys['KeyA']) {
+      this.orbitHeight += moveSpeed;
+    }
+    if (this.keys['KeyD']) {
+      this.orbitHeight -= moveSpeed;
+    }
+    
+    if (this.keys['ArrowUp']) {
+      this.orbitRadius -= moveSpeed;
+      if (this.orbitRadius < 0.5) this.orbitRadius = 0.5;
+    }
+    if (this.keys['ArrowDown']) {
+      this.orbitRadius += moveSpeed;
+      if (this.orbitRadius > 15) this.orbitRadius = 15;
+    }
+    
+    this.el.setAttribute('position', position);
+    this.el.setAttribute('rotation', rotation);
+  },
+  
+  remove: function() {
+    window.removeEventListener('keydown', this.onKeyDown);
+    window.removeEventListener('keyup', this.onKeyUp);
+  }
+});
+
+// Drop animation component with motion feel
+AFRAME.registerComponent('drop-in', {
+  schema: {
+    startY: {type: 'number', default: 100},
+    endY: {type: 'number', default: 2.0},
+    duration: {type: 'number', default: 3500}
+  },
+
+  init: function() {
+    const rig = this.el;
+    const camera = rig.querySelector('[camera]') || rig;
+    const startY = this.data.startY;
+    const endY = this.data.endY;
+    const duration = this.data.duration;
+
+    // Check if returning from zoom/experience page
+    const urlParams = new URLSearchParams(window.location.search);
+    const skipIntro = urlParams.get('skip') === 'true';
+
+    if (skipIntro) {
+      // Skip landing screen and animation - go straight to experience
+      const loadingScreen = document.getElementById('loading-screen');
+      if (loadingScreen && loadingScreen.parentNode) {
+        loadingScreen.parentNode.removeChild(loadingScreen);
+      }
+
+      // Set final position immediately
+      rig.setAttribute('position', `0 ${endY} 0`);
+      rig.setAttribute('rotation', '0 0 0');
+      rig.setAttribute('look-controls', 'enabled', true);
+
+      // Initialize keyboard-controls
+      const keyboardControls = rig.components['keyboard-controls'];
+      if (keyboardControls) {
+        keyboardControls.orbitHeight = endY;
+        keyboardControls.orbitRadius = 0;
+        keyboardControls.orbitAngle = 0;
+      }
+
+      rig.removeAttribute('data-animating');
+      return;
+    }
+
+    // Normal intro flow
+    // Set initial position at center, high up, looking straight down
+    rig.setAttribute('position', `0 ${startY} 0`);
+    rig.setAttribute('rotation', '90 0 0'); // Look straight down (90 degrees)
+
+    // Set flag to tell keyboard-controls animation is running
+    rig.setAttribute('data-animating', 'true');
+
+    const easeInOutCubic = (t) => {
+      return t < 0.5
+        ? 4 * t * t * t
+        : 1 - Math.pow(-2 * t + 2, 3) / 2;
+    };
+
+    const loadingScreen = document.getElementById('loading-screen');
+    
+    const startAnimation = () => {
+      loadingScreen.classList.add('fade-out');
+      setTimeout(() => {
+        if (loadingScreen.parentNode) {
+          loadingScreen.parentNode.removeChild(loadingScreen);
+        }
+      }, 800);
+      
+      // DISABLE look-controls during animation
+      rig.setAttribute('look-controls', 'enabled', false);
+      
+      const startTime = Date.now();
+      const startFOV = 80;
+      const maxFOV = 100;
+      
+      const animate = () => {
+        const elapsed = Date.now() - startTime;
+        const progress = Math.min(elapsed / duration, 1);
+        const easedProgress = easeInOutCubic(progress);
+        
+        // VERTICAL DROP - fixed at center X=0, Z=0
+        const currentY = startY + (endY - startY) * easedProgress;
+        rig.setAttribute('position', `0 ${currentY} 0`);
+        
+        const fovProgress = Math.sin(progress * Math.PI);
+        const currentFOV = startFOV + (maxFOV - startFOV) * fovProgress;
+        camera.setAttribute('camera', 'fov', currentFOV);
+        
+        // SLOWER CAMERA ROTATION - takes 1.5x longer than the drop
+        const rotationDuration = duration * 2;
+        const rotationProgress = Math.min(elapsed / rotationDuration, 1);
+        const easedRotationProgress = easeInOutCubic(rotationProgress);
+        const currentRotationX = 90 - (90 * easedRotationProgress);
+        rig.setAttribute('rotation', `${currentRotationX} 0 0`);
+        
+        // Keep animating until BOTH drop AND rotation are complete
+        if (progress < 1 || rotationProgress < 1) {
+          requestAnimationFrame(animate);
+        } else {
+          // Animation complete - set final position explicitly
+          rig.setAttribute('position', `0 ${endY} 0`);
+          camera.setAttribute('camera', 'fov', startFOV);
+          rig.setAttribute('rotation', '0 0 0'); // Face forward at end
+          
+          // RE-ENABLE look-controls
+          rig.setAttribute('look-controls', 'enabled', true);
+          
+          // Initialize keyboard-controls with correct values
+          const keyboardControls = rig.components['keyboard-controls'];
+          if (keyboardControls) {
+            keyboardControls.orbitHeight = endY;
+            keyboardControls.orbitRadius = 0;
+            keyboardControls.orbitAngle = 0;
+          }
+          
+          // Animation complete - allow keyboard controls
+          rig.removeAttribute('data-animating');
+        }
+      };
+      
+      animate();
+    };
+    
+    loadingScreen.addEventListener('click', startAnimation);
+  }
+});
+
+// Custom component for clickable planes
+AFRAME.registerComponent('clickable-image', {
+  schema: {
+    targetPage: {type: 'string', default: 'zoom'},
+    targetSet: {type: 'number', default: 1}
+  },
+
+  init: function() {
+    const self = this;
+    console.log('clickable-image component initialized with:', self.data);
+
+    // Navigate on click
+    this.el.addEventListener('click', function(evt) {
+      console.log('Image clicked! Data:', self.data);
+      const page = self.data.targetPage;
+      const set = self.data.targetSet;
+      const url = `${page}.html?set=${set}`;
+      console.log('Navigating to:', url);
+      window.location.href = url;
+    });
+
+    // Hover effects for visual feedback
+    this.el.addEventListener('mouseenter', function() {
+      console.log('Mouse enter - hovering over clickable image');
+      self.el.setAttribute('scale', '1.1 1.1 1.1');
+    });
+
+    this.el.addEventListener('mouseleave', function() {
+      console.log('Mouse leave');
+      self.el.setAttribute('scale', '1 1 1');
+    });
+  }
+});
+</script>
+
+    <style>
+      body { 
+        margin: 0; 
+        overflow: hidden;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      }
+      
+      #loading-screen {
+        position: fixed;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100%;
+        background: #4e803b;
+        z-index: 9999;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        transition: opacity 0.8s ease-out;
+      }
+      
+      #loading-screen.fade-out {
+        opacity: 0;
+        pointer-events: none;
+      }
+      
+      .intro-text {
+        max-width: 600px;
+        padding: 40px;
+        text-align: center;
+        color: #fffdf0;
+      }
+      
+      .intro-text h1 {
+        font-size: 48px;
+        font-weight: 300;
+        margin-bottom: 20px;
+        letter-spacing: 2px;
+      }
+      
+      .intro-text p {
+        font-size: 18px;
+        line-height: 1.6;
+        margin-bottom: 30px;
+        opacity: 0.9;
+      }
+      
+      .click-prompt {
+        font-size: 14px;
+        text-transform: uppercase;
+        letter-spacing: 3px;
+        opacity: 0.7;
+        animation: pulse 2s ease-in-out infinite;
+      }
+      
+      @keyframes pulse {
+        0%, 100% { opacity: 0.5; }
+        50% { opacity: 1; }
+      }
+    </style>
+  </head>
+
+  <body>
+    <div id="loading-screen">
+      <div class="intro-text">
+        <h1>Welcome to Your <br> World of Beliefs</h1>
+        <p>Explore this world of experiences related to money and learn more about your belief lenses. These are lenses that you view the world with </p>
+        <div class="click-prompt">Click to Enter</div>
+      </div>
+    </div>
+
+    <a-scene>
+       <a-sky material="shader: radialGradient; centerColor: #f5f3e8; edgeColor: #4e803b"></a-sky>
+       
+      <a-assets>
+        <img id="img-1" src="worldassets/image1.png" crossorigin="anonymous">
+        <img id="img-2" src="worldassets/image2.png" crossorigin="anonymous">
+        <img id="img-3" src="worldassets/image3.png" crossorigin="anonymous">
+        <img id="img-4" src="worldassets/image4.png" crossorigin="anonymous">
+        <img id="img-5" src="worldassets/image5.png" crossorigin="anonymous">
+        <img id="img-6" src="worldassets/image6.png" crossorigin="anonymous">
+        <img id="img-7" src="worldassets/image7.png" crossorigin="anonymous">
+        <img id="img-8" src="worldassets/image8.png" crossorigin="anonymous">
+        <img id="img-9" src="worldassets/image9.png" crossorigin="anonymous">
+        <img id="img-10" src="worldassets/image10.png" crossorigin="anonymous">
+        <img id="img-11" src="worldassets/image11.png" crossorigin="anonymous">
+        <img id="img-12" src="worldassets/image12.png" crossorigin="anonymous">
+        <img id="img-13" src="worldassets/image13.png" crossorigin="anonymous">
+        <img id="img-14" src="worldassets/image14.png" crossorigin="anonymous">
+        <img id="img-15" src="worldassets/image15.png" crossorigin="anonymous">
+        <img id="img-16" src="worldassets/image16.png" crossorigin="anonymous">
+        <img id="img-17" src="worldassets/image17.png" crossorigin="anonymous">
+        <img id="img-18" src="worldassets/image18.png" crossorigin="anonymous">
+        <img id="img-19" src="worldassets/image19.png" crossorigin="anonymous">
+        <img id="img-20" src="worldassets/image20.png" crossorigin="anonymous">
+      </a-assets>
+
+      <!-- CAMERA: look with mouse, rotate with arrows, move with WASD -->
+      <!-- startY: where animation begins | endY: final eye level | duration: animation length -->
+      <!-- Initial camera angle is set to 60 degrees down in the drop-in component -->
+      <a-entity id="cameraRig"
+                camera
+                look-controls
+                keyboard-controls
+                drop-in="startY: 100; endY: 2.0; duration: 3500"
+                raycaster="objects: .clickable"
+                cursor="rayOrigin: mouse">
+      </a-entity>
+      <!-- Container for all floating images -->
+      <a-entity id="cloud"></a-entity>
+
+    </a-scene>
+
+    <script>
+      // Wait for DOM to be ready, then wait for A-Frame scene to load
+      document.addEventListener('DOMContentLoaded', function() {
+        const scene = document.querySelector('a-scene');
+
+        if (scene.hasLoaded) {
+          console.log('Scene already loaded, creating planes immediately');
+          createPlanes();
+        } else {
+          scene.addEventListener('loaded', function() {
+            console.log('A-Frame scene loaded, creating clickable planes...');
+            createPlanes();
+          });
+        }
+      });
+
+      function createPlanes() {
+
+        const cloud = document.querySelector('#cloud');
+        const COUNT = 40;
+        const MIN_RADIUS = 6;
+        const MAX_RADIUS = 9;
+
+        // Create array with image indices ensuring duplicates are far apart
+        // First 20 positions get images 1-20, next 20 get images 1-20 again
+        const imageSequence = [];
+        for (let i = 1; i <= 20; i++) {
+          imageSequence.push(i);
+        }
+        for (let i = 1; i <= 20; i++) {
+          imageSequence.push(i);
+        }
+
+        // Random assignment to all 8 experience options (4 zoom + 4 illusion)
+        const experiences = [
+          { page: 'zoom', set: 1 },
+          { page: 'zoom', set: 2 },
+          { page: 'zoom', set: 3 },
+          { page: 'zoom', set: 4 },
+          { page: 'illusion', set: 1 },
+          { page: 'illusion', set: 2 },
+          { page: 'illusion', set: 3 },
+          { page: 'illusion', set: 4 }
+        ];
+
+        for (let i = 0; i < COUNT; i++) {
+          const plane = document.createElement('a-plane');
+
+          // Get image ID from sequence (duplicates are 20 positions apart)
+          const imageIndex = imageSequence[i];
+          const imageId = `#img-${imageIndex}`;
+
+          const w = 0.6 + Math.random() * 0.9;
+          const h = w * (0.75 + Math.random() * 0.4);
+
+          const angleDeg = Math.random() * 360;
+          const angleRad = angleDeg * Math.PI / 180;
+
+          const radius = MIN_RADIUS + Math.random() * (MAX_RADIUS - MIN_RADIUS);
+          const x = Math.sin(angleRad) * radius;
+          const z = -Math.cos(angleRad) * radius;
+          const y = 0.5 + Math.random() * 2.8;
+
+          const t = (radius - MIN_RADIUS) / (MAX_RADIUS - MIN_RADIUS);
+          const opacity = 1 - t * 0.7;
+
+          plane.setAttribute('src', imageId);
+          plane.setAttribute('width', w);
+          plane.setAttribute('height', h);
+          plane.setAttribute('position', `${x} ${y} ${z}`);
+          plane.setAttribute('rotation', `0 ${-angleDeg} 0`);
+          plane.setAttribute(
+            'material',
+            `shader: flat; opacity: ${opacity}; side: double`
+          );
+
+          // Make ALL images clickable with random assignment to zoom OR illusion
+          const randomExperience = experiences[Math.floor(Math.random() * experiences.length)];
+          plane.setAttribute('clickable-image', `targetPage: ${randomExperience.page}; targetSet: ${randomExperience.set}`);
+          plane.classList.add('clickable');
+
+          cloud.appendChild(plane);
+        }
+
+        console.log('Created 40 clickable planes. Try clicking an image now!');
+      }
+    </script>
+  </body>
+</html>
